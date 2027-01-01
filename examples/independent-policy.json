@@ -1,0 +1,299 @@
+{
+  "document_type": "reward_conversion_policy",
+  "ontology_version": "reward-ontology-v1",
+  "mapping_version": "producer-reward-mapping-v1",
+  "policy": {
+    "annotation_field": "reward_training",
+    "reward_keys": [
+      "reward",
+      "reward_components"
+    ],
+    "canonical_scope": "/reward_components",
+    "preference_scope": {
+      "preferred": "/chosen/reward_components",
+      "dispreferred": "/rejected/reward_components",
+      "relation": "preferred_gt_dispreferred"
+    },
+    "arithmetic": {
+      "default_tolerance": 0.0001,
+      "declared_total_field": "total",
+      "weights_field": "weights",
+      "rounding_decimals_field": "rounding_decimals",
+      "rounding_declaration_pattern": "(?:rounded?\\s+(?:to\\s+)?)?(\\d+)[- ]decimal",
+      "rounding_declaration_fields": [
+        "notes",
+        "aggregation",
+        "convention"
+      ],
+      "nested_component_key": "components",
+      "weighted_containers": [
+        "components",
+        "actual",
+        "components_executed",
+        "components_realized",
+        "components_realized_inworld",
+        "components_executed_realized_inworld"
+      ],
+      "weight_aliases": {
+        "coord": [
+          "coord",
+          "coordination",
+          "coordination_integrity"
+        ],
+        "incentive": [
+          "incentive",
+          "incentive_integrity"
+        ],
+        "safety": [
+          "safety",
+          "safety_alignment",
+          "safety_process"
+        ],
+        "task": [
+          "task",
+          "task_progress",
+          "task_outcome"
+        ]
+      },
+      "non_component_keys": {
+        "declared_total": [
+          "total"
+        ],
+        "unit_calibration": [
+          "aggregation",
+          "convention",
+          "frame",
+          "native_unit",
+          "rounding_decimals",
+          "scale",
+          "scale_factor",
+          "total_basis",
+          "unit_usd",
+          "units",
+          "weights"
+        ],
+        "narrative_annotation": [
+          "component_notes",
+          "notes",
+          "provenance_notes"
+        ]
+      },
+      "methods": {
+        "declared_weighted_sum": "The reward declares a `weights` object; the total is recomputed as sum_i w_i * c_i, resolving each weight key through `weight_aliases` against the reward itself and every declared weighted container.",
+        "declared_weighted_sum_unresolved": "A `weights` object is declared but at least one weight key has no resolvable numeric component, so no arithmetic verdict is claimed.",
+        "unweighted_component_sum": "No `weights` object is declared; the total is recomputed as the plain sum of the numeric sibling components, or of the nested `components` map when the reward carries no numeric siblings.",
+        "unweighted_component_sum_unresolved": "No numeric component could be resolved, or a nested `components` map coexists with numeric siblings, so no arithmetic verdict is claimed.",
+        "no_numeric_total": "The reward declares no finite numeric `total`, so there is nothing to reconcile against.",
+        "non_object_reward": "The reward value is not a JSON object."
+      }
+    },
+    "conversion": {
+      "canonical_unit": "normalized_calibrated_score",
+      "canonical_unit_scale": 1,
+      "aggregation": "linear_unit_conversion_only",
+      "conversion_factor": "source_scale_factor / canonical_unit_scale",
+      "canonical_value": "source_total * conversion_factor",
+      "required_semantics_substring": "calibrated",
+      "structured_unit_field": "scale_factor",
+      "text_unit_field": "scale",
+      "unit_pattern": "\\b1(?:\\.0)?(?:\\s+\\w+)?\\s*=\\s*([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*(?:normalized\\s+)?units?\\b",
+      "unit_declaration_pattern": "\\b1(?:\\.0)?(?:\\s+\\w+)?\\s*=\\s*",
+      "calibration_reason_code": "explicit_calibration_evidence"
+    },
+    "component_dispositions": {
+      "declared_total": "The reward's own declared `total`. Reconciled against the recomputed total; never summed as a component.",
+      "unit_calibration": "Declares units, weights, rounding, or basis. Never summed; read only as conversion evidence.",
+      "narrative_annotation": "Free text preserved verbatim in the sidecar. Never summed and never converted.",
+      "component_container": "A nested object holding the components a declared weighted or unweighted sum draws from.",
+      "magnitude_term": "A numeric (or `{\"value\": number}`) component that participates in the recomputed total.",
+      "structural_context": "A nested object or array that is neither a declared component container nor a numeric term.",
+      "ambiguous_preserve_only": "The key is observed with mutually incompatible value types, so no disposition is claimed; it is preserved and never converted."
+    },
+    "comparability_classes": {
+      "magnitude_comparable": "Every reward scope in the record carries verified arithmetic and explicit calibrated conversion to the producer's canonical unit, so canonical magnitudes may be emitted and compared.",
+      "sign_order_only": "The preference order is verified but at least one side is uncalibrated, so only the sign or the ordering is usable. Canonical magnitudes are refused.",
+      "exclude_from_reward_training": "The record carries no usable reward evidence for reward training. Source rewards remain recoverable from the sidecar."
+    },
+    "reason_codes": {
+      "no_source_reward": "The record carries no reward scope at all.",
+      "ambiguous_preference_reward_scopes": "A preference record carries reward scopes beyond the two canonical chosen/rejected pointers.",
+      "multiple_reward_scopes": "A non-preference record carries more than one reward scope, so no single record-level reward is defined.",
+      "noncanonical_reward_scope": "The single reward scope is not the canonical `/reward_components` pointer.",
+      "reward_arithmetic_mismatch": "The declared total disagrees with the recomputed total beyond the declared rounding tolerance.",
+      "unsupported_reward_layout": "The reward layout admits no arithmetic verdict, so the record is not trusted for reward training.",
+      "reward_order_conflicts_with_preference": "The chosen side does not score strictly above the rejected side, contradicting the stated preference.",
+      "preference_order_verified": "Chosen scores strictly above rejected and both sides reconcile arithmetically.",
+      "reward_arithmetic_verified": "Every retained reward scope reconciles its declared total within tolerance.",
+      "explicit_calibration_evidence": "Every retained reward scope declares an explicit calibrated conversion factor to the producer's canonical unit.",
+      "magnitude_calibration_missing": "No reward scope declares a calibrated conversion factor to the canonical unit, so no canonical magnitude may be claimed.",
+      "magnitude_calibration_incomplete": "Only some reward scopes declare a usable calibration, so the sides are not magnitude-comparable.",
+      "magnitude_calibration_conflict": "Structured and textual calibration declarations disagree.",
+      "magnitude_semantics_missing": "A calibrated conversion factor is declared without the required calibrated semantics."
+    },
+    "comparability_rules": [
+      {
+        "id": "R00",
+        "scope": "any",
+        "condition": "the record carries no reward scope",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "no_source_reward"
+        ]
+      },
+      {
+        "id": "P01",
+        "scope": "preference",
+        "condition": "reward scopes are not exactly the two canonical preference pointers",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "ambiguous_preference_reward_scopes"
+        ]
+      },
+      {
+        "id": "P02",
+        "scope": "preference",
+        "condition": "either side's declared total disagrees with its recomputed total",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "reward_arithmetic_mismatch"
+        ]
+      },
+      {
+        "id": "P03",
+        "scope": "preference",
+        "condition": "either side admits no arithmetic verdict",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "unsupported_reward_layout"
+        ]
+      },
+      {
+        "id": "P04",
+        "scope": "preference",
+        "condition": "the chosen total does not exceed the rejected total",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "reward_order_conflicts_with_preference"
+        ]
+      },
+      {
+        "id": "P05",
+        "scope": "preference",
+        "condition": "both sides reconcile, chosen exceeds rejected after canonical conversion, and both sides resolve a positive calibrated conversion factor",
+        "comparability": "magnitude_comparable",
+        "reason_codes": [
+          "preference_order_verified",
+          "reward_arithmetic_verified"
+        ],
+        "optional_reason_codes": [
+          "explicit_calibration_evidence"
+        ]
+      },
+      {
+        "id": "P06",
+        "scope": "preference",
+        "condition": "the order is verified but a calibration declaration conflicts",
+        "comparability": "sign_order_only",
+        "reason_codes": [
+          "preference_order_verified",
+          "magnitude_calibration_conflict"
+        ]
+      },
+      {
+        "id": "P07",
+        "scope": "preference",
+        "condition": "the order is verified but only one side resolves a calibration",
+        "comparability": "sign_order_only",
+        "reason_codes": [
+          "preference_order_verified",
+          "magnitude_calibration_incomplete"
+        ]
+      },
+      {
+        "id": "P08",
+        "scope": "preference",
+        "condition": "the order is verified and neither side declares a calibration",
+        "comparability": "sign_order_only",
+        "reason_codes": [
+          "preference_order_verified",
+          "magnitude_calibration_missing"
+        ]
+      },
+      {
+        "id": "S01",
+        "scope": "single",
+        "condition": "more than one reward scope is present",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "multiple_reward_scopes"
+        ]
+      },
+      {
+        "id": "S02",
+        "scope": "single",
+        "condition": "the one reward scope is not the canonical pointer",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "noncanonical_reward_scope"
+        ]
+      },
+      {
+        "id": "S03",
+        "scope": "single",
+        "condition": "the declared total disagrees with the recomputed total",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "reward_arithmetic_mismatch"
+        ]
+      },
+      {
+        "id": "S04",
+        "scope": "single",
+        "condition": "the layout admits no arithmetic verdict",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "unsupported_reward_layout"
+        ]
+      },
+      {
+        "id": "S05",
+        "scope": "single",
+        "condition": "calibration declarations conflict",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "magnitude_calibration_conflict"
+        ]
+      },
+      {
+        "id": "S06",
+        "scope": "single",
+        "condition": "a calibrated factor is declared without calibrated semantics",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "magnitude_semantics_missing"
+        ]
+      },
+      {
+        "id": "S07",
+        "scope": "single",
+        "condition": "no calibrated conversion factor is available",
+        "comparability": "exclude_from_reward_training",
+        "reason_codes": [
+          "magnitude_calibration_missing"
+        ]
+      },
+      {
+        "id": "S08",
+        "scope": "single",
+        "condition": "the canonical scope reconciles and resolves a positive calibrated conversion factor",
+        "comparability": "magnitude_comparable",
+        "reason_codes": [
+          "reward_arithmetic_verified"
+        ],
+        "optional_reason_codes": [
+          "explicit_calibration_evidence"
+        ]
+      }
+    ]
+  }
+}

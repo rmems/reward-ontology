@@ -5,6 +5,7 @@ and its standard library are sufficient from a checkout.
 
 ```sh
 python -m reward_ontology --policy examples/policy.json examples/sample.jsonl
+python -m reward_ontology --policy examples/independent-policy.json examples/independent.jsonl
 python -m unittest discover -s tests -v
 ```
 
@@ -25,6 +26,44 @@ Always pass a policy explicitly. [Factory's pinned mapping](https://github.com/r
 and its reduced copy in `examples/policy.json` have the same version fields
 and policy section. The loader checks the policy section's canonical SHA-256.
 The example omits the historical census and expected counts.
+
+## Independent producer policies
+
+A producer can supply its own policy without changing library source. A
+non-reference policy has its own `mapping_version` and is validated
+structurally: it must declare the ontology rules, arithmetic fields,
+calibration fields and conversion semantics the library executes. It can
+describe its own calibration fields, canonical unit and conversion factor
+without the reference policy's USD fields. Malformed or conflicting rules,
+duplicate rule identifiers, uncatalogued reason codes, invalid patterns and
+unsupported external calibration are rejected at load time.
+
+`examples/independent-policy.json` and `examples/independent.jsonl` contain
+two producer records scored on calibrated 0-1 and 0-100 scales. Each record
+declares its calibrated conversion factor in-record; without that evidence the
+record gets no canonical magnitude and a comparison is refused. The report
+records the loaded policy's `mapping_version`, raw file digest and canonical
+policy-section digest. Reference-policy loading and reports are unchanged.
+
+```python
+from pathlib import Path
+
+from reward_ontology import compare, extract, load_policy, parse
+
+policy = load_policy(Path("examples/independent-policy.json").read_bytes())["policy"]
+rows = Path("examples/independent.jsonl").read_bytes().splitlines()
+left = extract(parse(rows[0]), policy, 1)
+right = extract(parse(rows[1]), policy, 2)
+compare(left, right, policy)
+# relation 'equal'; canonical_unit 'normalized_calibrated_score';
+# left '0.75'; right '0.75'; policy_sha256 recorded
+```
+
+Both records convert to the same canonical magnitude (0.75 and 75 agree).
+`compare` requires the policy that produced both extracted records, verifies
+each record against it, and records its digest. It raises `ValueError` when a
+record does not match that policy, is not `magnitude_comparable`, exposes
+more than one magnitude, or uses a different canonical unit.
 
 The command writes one JSON report to stdout after verifying every round trip.
 Each file includes its raw SHA-256 and ordered records. Each record includes

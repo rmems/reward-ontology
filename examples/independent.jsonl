@@ -1,0 +1,2 @@
+{"id":"normalized-example","provenance":{"producer":"producer-b"},"reward_components":{"quality":0.75,"total":0.75,"scale_factor":1,"scale":"calibrated 0-1 scale; 1 unit = 1 normalized unit"}}
+{"id":"percent-example","provenance":{"producer":"producer-b"},"reward_components":{"quality":75,"total":75,"scale_factor":0.01,"scale":"calibrated 0-100 scale; 1 point = 0.01 normalized units"}}
