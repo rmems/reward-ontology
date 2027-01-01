@@ -27,12 +27,14 @@ def weighted_sum(reward, weights, a, exclude):
         weight = number(raw)
         if weight is None or key in exclude:
             return None
+        # The pinned alias lists put the exact key first. Search every
+        # container for that key before considering any alternate name.
         aliases = a["weight_aliases"].get(key, [key])
         match = next(
             (
                 ((index, name), v)
-                for index, obj in enumerate(containers)
                 for name in aliases
+                for index, obj in enumerate(containers)
                 if name not in exclude and (v := component(obj.get(name))) is not None
             ),
             None,
@@ -96,6 +98,18 @@ def reconcile(reward, a):
     return abs(Fraction(total) - calculated) <= Fraction(tolerance)
 
 
+# Match the whole left operand, including signs and decimal points, so
+# the policy's leading 1 cannot start in the middle of a quantity.
+_DECLARATION = re.compile(
+    r"(?:^|[\s(;:])([^\s();:=]+)(?:\s+reward\s+unit)?\s*=\s*(?:USD|\$)\s*",
+    re.IGNORECASE,
+)
+_AMOUNT = re.compile(
+    r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
+    r"(?=$|[\s;()]|[.,!?](?=\s|$))"
+)
+
+
 def calibration(reward, c):
     field = c["structured_unit_field"]
     unit = number(reward.get(field))
@@ -104,22 +118,15 @@ def calibration(reward, c):
     text = reward.get(c["text_unit_field"])
     if not isinstance(text, str):
         text = ""
-    # The pinned regex finds a numeric prefix. Require a complete amount
-    # before using it, even if a structured unit was also supplied.
-    declaration = r"\b1(?:\.0)?(?:\s+reward\s+unit)?\s*=\s*(?:USD|\$)"
-    pattern = re.compile(c["usd_unit_pattern"], re.IGNORECASE)
-    for prefix in re.finditer(declaration, text, re.IGNORECASE):
-        match = pattern.match(text, prefix.start())
-        if match is None:
+    for prefix in _DECLARATION.finditer(text):
+        if prefix[1] not in ("1", "1.0"):
             return None, "invalid"
-        amount = match[1]
-        if not re.fullmatch(
-            r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?", amount
+        amount = _AMOUNT.match(text, prefix.end())
+        if amount is None or not re.fullmatch(
+            c["usd_unit_pattern"], text[prefix.start(1) : amount.end()], re.IGNORECASE
         ):
             return None, "invalid"
-        if not re.match(r"(?:$|[\s;()])", text[match.end() :]):
-            return None, "invalid"
-        parsed = Decimal(amount.replace(",", ""))
+        parsed = Decimal(amount[0].replace(",", ""))
         if parsed <= 0:
             return None, "invalid"
         if unit is not None and parsed != unit:
@@ -129,7 +136,11 @@ def calibration(reward, c):
         return None, "missing"
     semantics = re.escape(c["required_semantics_substring"])
     assertion = rf"\b{semantics}\b"
-    negated = rf"\b(?:not|non|no|never|without|isn't|isn’t)\b[\s-]+(?:\w+\s+){{0,3}}{assertion}"
+    # Limit negation to the assertion itself, not unrelated preceding nouns.
+    negated = (
+        r"\b(?:not|non|no|never|without|isn['\u2019]t)\b[\s-]+"
+        rf"(?:(?:a|an|any|actually|fully|truly|explicitly)\s+)*{assertion}"
+    )
     if not re.search(assertion, text, re.IGNORECASE) or re.search(
         negated, text, re.IGNORECASE
     ):

@@ -50,10 +50,12 @@ for line, entry in enumerate(file["records"], 1):
 
 The local verifier applies stricter checks outside the 28-record reference set.
 A declared weight must be numeric and bind to a distinct component path.
+Exact names across all containers take priority over aliases.
 Missing, reserved or reused components leave arithmetic unresolved. Textual
-USD amounts must be complete unsigned decimal tokens with optional thousands
+calibration requires a source quantity of 1 or 1.0. USD amounts must be complete unsigned decimal tokens with optional thousands
 grouping, such as `1 reward unit = USD 10,000 (risk-adjusted)`. Exponents
-and malformed amounts cannot establish a magnitude. The verifier also rejects
+and malformed amounts cannot establish a magnitude. A sentence-ending
+period is allowed after a complete number. The verifier also rejects
 explicitly negated risk-adjusted units and preserves invalid paired declarations
 as P07 in line with Factory. Extraction snapshots rewards and location so
 later edits to the input or restored objects cannot rewrite the sidecar.

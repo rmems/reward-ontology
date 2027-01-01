@@ -87,6 +87,60 @@ class Offline(unittest.TestCase):
             entry["classification"]["magnitudes"], {"/reward_components": "1"}
         )
 
+    def test_invalid_pair_matches_factory(self):
+        pair = {
+            side: {"reward_components": {"task": n, "total": n, "unit_usd": 0}}
+            for side, n in (("chosen", 2), ("rejected", 1))
+        }
+        self.assertEqual(extract(pair, POLICY, 1)["classification"]["rule_id"], "P07")
+
+    def test_complete_source_quantity(self):
+        for quantity in ("0.1", ".1", "-1", "1/1", "1e-1", "11", "2"):
+            with self.subTest(quantity=quantity):
+                units = f"{quantity} reward unit = USD 1000 (risk-adjusted)"
+                reward = {"task": 1, "total": 1, "units": units}
+                for extra in ({}, {"unit_usd": 1000}):
+                    entry = extract({"reward_components": reward | extra}, POLICY, 1)
+                    self.assertNotIn("magnitudes", entry["classification"])
+
+    def test_sentence_punctuation(self):
+        for amount in ("10000.", "10,000.00.", "10000,", "10000.1.2", "10000.."):
+            with self.subTest(amount=amount):
+                units = f"1 reward unit = USD {amount} The unit is risk-adjusted."
+                reward = {"task": 1, "total": 1, "units": units}
+                result = extract({"reward_components": reward}, POLICY, 1)[
+                    "classification"
+                ]
+                if amount in ("10000.1.2", "10000.."):
+                    self.assertNotIn("magnitudes", result)
+                else:
+                    self.assertEqual(result["rule_id"], "S08")
+
+    def test_negation_scope(self):
+        for units in (
+            "Values are risk-adjusted; no fees apply to risk-adjusted rewards",
+            "no fees apply to risk-adjusted rewards",
+        ):
+            self.assertEqual(
+                self.verdict(task=1, total=1, units=units)["rule_id"], "S08"
+            )
+        for units in (
+            "not actually risk-adjusted",
+            "no risk-adjusted value",
+            "isn\u2019t risk-adjusted",
+        ):
+            self.assertEqual(
+                self.verdict(task=1, total=1, units=units)["rule_id"], "S06"
+            )
+
+    def test_exact_names_before_aliases(self):
+        weights = {"task": 1, "task_progress": 1}
+        for order in (weights, dict(reversed(weights.items()))):
+            result = self.verdict(
+                weights=order, task_progress=2, components={"task": 3}, total=5
+            )
+            self.assertEqual(result["rule_id"], "S08")
+
     def test_weight_paths(self):
         weights = {"task": 1, "task_progress": 1}
         for keys in (weights, dict(reversed(weights.items()))):
