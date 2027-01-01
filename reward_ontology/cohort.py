@@ -27,7 +27,7 @@ def parse_magnitudes(magnitudes):
         raise CohortError("a numeric record needs at least one canonical magnitude")
     parsed = {}
     for pointer, text in magnitudes.items():
-        if not isinstance(pointer, str) or not isinstance(text, str):
+        if not isinstance(pointer, str) or pointer == "" or not isinstance(text, str):
             raise CohortError(f"invalid canonical magnitude entry {pointer!r}")
         try:
             value = Decimal(text)
@@ -75,8 +75,12 @@ def _member(entry):
     if not isinstance(rule_id, str):
         raise TypeError(f"{where}: record classification lacks a rule id")
     reasons = classification.get("reason_codes")
-    if not isinstance(reasons, list) or not reasons:
-        raise ValueError(f"{where}: record classification lacks reason codes")
+    if (
+        not isinstance(reasons, list)
+        or not reasons
+        or not all(isinstance(reason, str) and reason for reason in reasons)
+    ):
+        raise ValueError(f"{where}: record classification lacks valid reason codes")
     record_id = record.get("id")
     member = {
         "location": dict(location),
@@ -126,8 +130,9 @@ def build_cohort(report_data):
 def _selection_keys(member):
     location = member["location"]
     keys = [f"{location.get('file')}:{location.get('line')}"]
-    if member["record_id"] is not None:
-        keys.append(member["record_id"])
+    record_id = member["record_id"]
+    if record_id is not None and record_id not in keys:
+        keys.append(record_id)
     return keys
 
 
@@ -137,7 +142,7 @@ def _select(cohort, selected):
         if not members:
             raise CohortError("cohort has no records")
         return members
-    if isinstance(selected, (str, bytes)):
+    if not isinstance(selected, (list, tuple)):
         raise CohortError("selection must be a list of record ids or file:line keys")
     lookup = {}
     for member in members:

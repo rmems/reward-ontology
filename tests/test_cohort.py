@@ -200,6 +200,8 @@ class Cohort(unittest.TestCase):
             ),
             ([], "selection is empty"),
             ("parcel", "selection must be a list"),
+            (123, "selection must be a list"),
+            (iter(["parcel"]), "selection must be a list"),
             ([1], "invalid selection key 1"),
         ]
         for selected, message in cases:
@@ -460,6 +462,40 @@ class Cohort(unittest.TestCase):
             location = entry["sidecar"]["location"]
             self.assertEqual(restore(entry, POLICY, location), record)
 
+    def test_id_equal_to_location_key(self):
+        record = {
+            "id": "mini.jsonl:1",
+            "reward_components": {
+                "task_progress": 1,
+                "total": 1,
+                "unit_usd": 10000,
+                "units": "risk-adjusted",
+            },
+        }
+        data = build_report([record])
+        cohort = build_cohort(data)
+        self.assertEqual(cohort["counts"]["comparable"], 1)
+        selected = numeric_cohort(cohort, ["mini.jsonl:1"])
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["record_id"], "mini.jsonl:1")
+        self.assertEqual(selected[0]["magnitudes"], {"/reward_components": Decimal(1)})
+        with self.assertRaises(CohortError) as ctx:
+            numeric_cohort(cohort, ["mini.jsonl:1", "mini.jsonl:1"])
+        self.assertIn("duplicate record selection", str(ctx.exception))
+        duplicate_cohort = build_cohort(
+            build_report(
+                [
+                    dict(record, id="shared"),
+                    dict(record, id="shared"),
+                ]
+            )
+        )
+        with self.assertRaises(CohortError) as ctx:
+            numeric_cohort(duplicate_cohort, ["shared"])
+        self.assertIn("ambiguous record selection 'shared'", str(ctx.exception))
+        selected = numeric_cohort(duplicate_cohort, ["mini.jsonl:1", "mini.jsonl:2"])
+        self.assertEqual(len(selected), 2)
+
     def test_validation(self):
         data = report(EXAMPLE, Path("examples/sample.jsonl"))
         entry = data["files"][0]["records"][0]
@@ -476,6 +512,14 @@ class Cohort(unittest.TestCase):
                 parse_magnitudes({"/reward_components": bad})
         with self.assertRaises(CohortError):
             parse_magnitudes({})
+        with self.assertRaises(CohortError):
+            parse_magnitudes({"": "1"})
+        for reasons in ([], [123], ["ok", 123], "reason"):
+            with self.subTest(reasons=reasons):
+                invalid = copy.deepcopy(entry)
+                invalid["classification"]["reason_codes"] = reasons
+                with self.assertRaisesRegex(ValueError, "lacks valid reason codes"):
+                    build_cohort({"files": [{"records": [invalid]}]})
         noncanonical = copy.deepcopy(entry)
         noncanonical["classification"]["magnitudes"]["/reward_components"] = "01"
         with self.assertRaises(CohortError):
