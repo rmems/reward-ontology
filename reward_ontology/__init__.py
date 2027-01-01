@@ -6,6 +6,21 @@ from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
+from .cohort import (
+    CohortError as CohortError,
+)
+from .cohort import (
+    build_cohort as build_cohort,
+)
+from .cohort import (
+    format_magnitudes as format_magnitudes,
+)
+from .cohort import (
+    numeric_cohort as numeric_cohort,
+)
+from .cohort import (
+    parse_magnitudes as parse_magnitudes,
+)
 from .rules import classify
 
 POLICY_DIGEST = (
