@@ -14,3 +14,9 @@ jobs:
       - run: python -m pip install . ruff==0.17.0
       - run: ruff check . && ruff format --check .
       - run: reward-ontology --policy examples/policy.json examples/sample.jsonl
+      - name: Compatibility report is reproducible
+        run: |
+          command=(reward-compat --reference examples/policy.json examples/compatibility/reference.jsonl --independent examples/compatibility/independent_policy.json examples/compatibility/independent.jsonl)
+          "${command[@]}" > /tmp/first.json
+          "${command[@]}" > /tmp/second.json
+          cmp /tmp/first.json /tmp/second.json

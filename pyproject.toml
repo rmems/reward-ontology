@@ -9,6 +9,7 @@ requires-python = ">=3.11"
 
 [project.scripts]
 reward-ontology = "reward_ontology.__main__:main"
+reward-compat = "reward_ontology.compat:main"
 
 [tool.setuptools]
 packages = ["reward_ontology"]
