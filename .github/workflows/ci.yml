@@ -14,3 +14,4 @@ jobs:
       - run: python -m pip install . ruff==0.17.0
       - run: ruff check . && ruff format --check .
       - run: reward-ontology --policy examples/policy.json examples/sample.jsonl
+      - run: reward-ontology --policy examples/independent-policy.json examples/independent.jsonl

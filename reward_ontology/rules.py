@@ -1,7 +1,7 @@
 """Evaluate v1 rules using only evidence supplied in the source record."""
 
 import re
-from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
+from decimal import MAX_EMAX, MIN_EMIN, ROUND_HALF_EVEN, Context, Decimal
 from fractions import Fraction
 
 
@@ -91,7 +91,10 @@ def reconcile(reward, a):
                     a["rounding_declaration_pattern"], text, re.IGNORECASE
                 )
             ):
-                places = int(match[1])
+                captured = match[1]
+                if captured is None or not captured.isdigit():
+                    continue
+                places = int(captured)
                 break
     if places is not None and places < 4:
         tolerance = max(tolerance, Decimal(f"5e-{places + 1}"))
@@ -118,20 +121,44 @@ def calibration(reward, c):
     text = reward.get(c["text_unit_field"])
     if not isinstance(text, str):
         text = ""
-    for prefix in _DECLARATION.finditer(text):
-        if prefix[1] not in ("1", "1.0"):
-            return None, "invalid"
-        amount = _AMOUNT.match(text, prefix.end())
-        if amount is None or not re.fullmatch(
-            c["usd_unit_pattern"], text[prefix.start(1) : amount.end()], re.IGNORECASE
-        ):
-            return None, "invalid"
-        parsed = Decimal(amount[0].replace(",", ""))
-        if parsed <= 0:
-            return None, "invalid"
-        if unit is not None and parsed != unit:
-            return None, "conflict"
-        unit = parsed
+    pattern_text = c.get("usd_unit_pattern", c.get("unit_pattern"))
+    if pattern_text is None:
+        raise ValueError("conversion must declare usd_unit_pattern or unit_pattern")
+    pattern = re.compile(pattern_text, re.IGNORECASE)
+    declaration = c.get("unit_declaration_pattern")
+    if declaration is None:
+        for prefix in _DECLARATION.finditer(text):
+            if prefix[1] not in ("1", "1.0"):
+                return None, "invalid"
+            amount = _AMOUNT.match(text, prefix.end())
+            if amount is None or not pattern.fullmatch(
+                text[prefix.start(1) : amount.end()]
+            ):
+                return None, "invalid"
+            parsed = Decimal(amount[0].replace(",", ""))
+            if parsed <= 0:
+                return None, "invalid"
+            if unit is not None and parsed != unit:
+                return None, "conflict"
+            unit = parsed
+    else:
+        for prefix in re.finditer(declaration, text, re.IGNORECASE):
+            match = pattern.match(text, prefix.start())
+            if match is None:
+                return None, "invalid"
+            amount = match[1]
+            if not isinstance(amount, str) or not re.fullmatch(
+                r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?", amount
+            ):
+                return None, "invalid"
+            if not re.match(r"(?:$|[\s;()]|[.,!?](?=\s|$))", text[match.end() :]):
+                return None, "invalid"
+            parsed = Decimal(amount.replace(",", ""))
+            if parsed <= 0:
+                return None, "invalid"
+            if unit is not None and parsed != unit:
+                return None, "conflict"
+            unit = parsed
     if unit is None:
         return None, "missing"
     semantics = re.escape(c["required_semantics_substring"])
@@ -149,16 +176,56 @@ def calibration(reward, c):
 
 
 def canonical_value(total, unit, scale):
-    # The pinned scale is 10,000. Shifting the product by four decimal
-    # places is exact provided the context holds every product digit.
+    if not isinstance(scale, Decimal):
+        scale = number(scale)
+    if scale is None or scale <= 0:
+        raise ValueError("canonical unit scale must be positive")
+    return Fraction(total) * Fraction(unit) / Fraction(scale)
+
+
+def decimal_string(value):
+    sign = "-" if value < 0 else ""
+    numerator = abs(value.numerator)
+    denominator = value.denominator
+    twos = fives = 0
+    rest = denominator
+    while rest % 2 == 0:
+        rest //= 2
+        twos += 1
+    while rest % 5 == 0:
+        rest //= 5
+        fives += 1
+    if rest == 1:
+        places = max(twos, fives)
+        digits = str(numerator * (10**places) // denominator)
+        if places:
+            if len(digits) <= places:
+                digits = "0" * (places + 1 - len(digits)) + digits
+            digits = digits[:-places] + "." + digits[-places:]
+            digits = digits.rstrip("0").rstrip(".")
+        return sign + digits
     ctx = Context(
-        prec=len(total.as_tuple().digits) + len(unit.as_tuple().digits),
+        prec=50,
         Emin=MIN_EMIN,
         Emax=MAX_EMAX,
+        rounding=ROUND_HALF_EVEN,
         clamp=0,
         capitals=1,
     )
-    return ctx.divide(ctx.multiply(total, unit), Decimal(scale))
+    result = ctx.divide(Decimal(numerator), Decimal(denominator))
+    return sign + format(result, "f")
+
+
+def calibration_reason(policy, rule):
+    explicit = policy["conversion"].get("calibration_reason_code")
+    if explicit:
+        return explicit
+    candidates = set(rule.get("optional_reason_codes", [])) - {
+        "external_calibration_evidence"
+    }
+    if len(candidates) != 1:
+        raise ValueError("policy must declare calibration_reason_code")
+    return next(iter(candidates))
 
 
 def decide(scopes, p):
@@ -166,8 +233,9 @@ def decide(scopes, p):
         return "R00", {}
     pref = p["preference_scope"]
     pair = [pref["preferred"], pref["dispreferred"]]
+    roots = tuple(path.rsplit("/", 1)[0] + "/" for path in pair)
     single = p["canonical_scope"]
-    preference = any(path.startswith(("/chosen/", "/rejected/")) for path in scopes)
+    preference = any(path.startswith(roots) for path in scopes)
     if preference:
         if set(scopes) != set(pair):
             return "P01", {}
@@ -186,14 +254,14 @@ def decide(scopes, p):
     c = p["conversion"]
     totals = {k: number(v[a["declared_total_field"]]) for k, v in scopes.items()}
     units = {k: calibration(v, c) for k, v in scopes.items()}
+    scale = c.get("canonical_unit_usd", c.get("canonical_unit_scale"))
     if all(unit is not None for unit, _ in units.values()):
-        values = {
-            k: canonical_value(t, units[k][0], c["canonical_unit_usd"])
-            for k, t in totals.items()
-        }
+        values = {k: canonical_value(t, units[k][0], scale) for k, t in totals.items()}
         if preference and values[pair[0]] <= values[pair[1]]:
             return "P04", {}
-        return ("P05" if preference else "S08"), {k: str(v) for k, v in values.items()}
+        return ("P05" if preference else "S08"), {
+            k: decimal_string(v) for k, v in values.items()
+        }
     statuses = {status for _, status in units.values()}
     if not preference:
         return {"conflict": "S05", "semantics": "S06"}.get(units[single][1], "S07"), {}
@@ -214,7 +282,7 @@ def classify(scopes, policy):
         "reason_codes": reasons,
     }
     if values:
-        reasons.append("explicit_usd_unit_calibration")
+        reasons.append(calibration_reason(policy, rule))
         result.update(
             canonical_unit=policy["conversion"]["canonical_unit"], magnitudes=values
         )
