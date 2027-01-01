@@ -58,11 +58,35 @@ explicitly negated risk-adjusted units and preserves invalid paired declarations
 as P07 in line with Factory. Extraction snapshots rewards and location so
 later edits to the input or restored objects cannot rewrite the sidecar.
 
+## Numeric cohorts
+
+`build_cohort` partitions every record of a report into comparable
+magnitudes, order-only evidence and exclusions, keeping each record's rule id
+and reason codes. Every record lands in exactly one bucket:
+
+```python
+from pathlib import Path
+from reward_ontology import build_cohort, numeric_cohort, report
+
+cohort = build_cohort(report(Path("examples/policy.json"), "examples/sample.jsonl"))
+cohort["counts"]  # {'comparable': 1, 'order_only': 1, 'excluded': 1}
+numeric_cohort(cohort, ["parcel"])  # exact Decimal magnitudes for parcel
+```
+
+`numeric_cohort` takes an explicit selection of record ids or `file:line`
+keys. Any selected record without comparable magnitudes rejects the whole
+selection and lists every offending record with its class, rule and reasons;
+records are never silently dropped. Canonical magnitudes stay decimal strings
+in the report and become exact `Decimal` values in the numeric cohort;
+`format_magnitudes` and `parse_magnitudes` round-trip them without rounding.
+
 ## Optional offline parity check
 
 Set `FACTORY_ROOT` to a local synthetic-factory checkout at
 `94f7a20a1a437fe615a89a53b3aed39b3e8902cc` and run the same unittest command.
 The extra test runs the CLI against the full mapping and five fixture files,
 then compares all 28 classifications, ordered reasons and source digests with
-Factory and restores every record. Only this test imports Factory.
-The historical fixtures remain in that repository.
+Factory and restores every record. The cohort test checks the 3 comparable,
+3 order-only and 22 excluded split and per-record reasons over the same
+fixtures. Only the parity test imports Factory. The historical fixtures remain
+in that repository.
