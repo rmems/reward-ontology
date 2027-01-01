@@ -71,9 +71,6 @@ def transform(obj, policy, visit, path="", *, stop=False):
     result = {}
     for key, value in obj.items():
         child = path + "/" + key.replace("~", "~0").replace("/", "~1")
-        if key == policy["annotation_field"]:
-            result[key] = value
-            continue
         if key in policy["reward_keys"]:
             value = visit(child, value)
             if stop:

@@ -1,7 +1,8 @@
 """Evaluate v1 rules using only evidence supplied in the source record."""
 
 import re
-from decimal import Decimal
+from decimal import Decimal, localcontext
+from fractions import Fraction
 
 
 def number(value):
@@ -14,48 +15,57 @@ def component(value):
     return number(value.get("value") if isinstance(value, dict) else value)
 
 
+def weighted_sum(reward, weights, a, exclude):
+    if not isinstance(weights, dict) or not weights:
+        return None
+    containers = [reward] + [
+        reward[k] for k in a["weighted_containers"] if isinstance(reward.get(k), dict)
+    ]
+    result = Fraction()
+    for key, raw in weights.items():
+        weight = number(raw)
+        if weight is None or key in exclude:
+            return None
+        aliases = a["weight_aliases"].get(key, [key])
+        value = next(
+            (
+                v
+                for obj in containers
+                for name in aliases
+                if name not in exclude and (v := component(obj.get(name))) is not None
+            ),
+            None,
+        )
+        if value is None:
+            return None
+        result += Fraction(weight) * Fraction(value)
+    return result
+
+
 def recompute(reward, a):
-    weights = reward.get(a["weights_field"])
-    if isinstance(weights, dict):
-        containers = [reward] + [
-            reward[k]
-            for k in a["weighted_containers"]
-            if isinstance(reward.get(k), dict)
-        ]
-        terms = []
-        for key, raw in weights.items():
-            weight = number(raw)
-            if weight is None:
-                continue
-            aliases = a["weight_aliases"].get(key, [key])
-            value = next(
-                (
-                    v
-                    for obj in containers
-                    for name in aliases
-                    if (v := component(obj.get(name))) is not None
-                ),
-                None,
-            )
-            if value is None:
-                return None
-            terms.append(weight * value)
-    else:
-        exclude = set().union(*a["non_component_keys"].values())
-        key = a["nested_component_key"]
-        nested = reward.get(key)
-        if isinstance(nested, dict):
-            exclude.add(key)
-        terms = [
-            n
-            for k, v in reward.items()
+    # Exact ratios keep products, cancellation and tolerance independent of
+    # Decimal context and of the key order used to serialize a sidecar.
+    exclude = set().union(*a["non_component_keys"].values())
+    field = a["weights_field"]
+    if field in reward:
+        return weighted_sum(reward, reward[field], a, exclude)
+
+    def terms(obj):
+        return [
+            Fraction(n)
+            for k, v in obj.items()
             if k not in exclude and (n := component(v)) is not None
         ]
-        if isinstance(nested, dict):
-            if terms:
-                return None
-            terms = [n for v in nested.values() if (n := component(v)) is not None]
-    return sum(terms) if terms else None
+
+    key = a["nested_component_key"]
+    nested = reward.get(key)
+    if isinstance(nested, dict):
+        exclude.add(key)
+        if terms(reward):
+            return None
+        reward = nested
+    values = terms(reward)
+    return sum(values) if values else None
 
 
 def reconcile(reward, a):
@@ -79,8 +89,8 @@ def reconcile(reward, a):
                 places = int(match[1])
                 break
     if places is not None and places < 4:
-        tolerance = max(tolerance, Decimal("0.5").scaleb(-places))
-    return abs(total - calculated) <= tolerance
+        tolerance = max(tolerance, Decimal(f"5e-{places + 1}"))
+    return abs(Fraction(total) - calculated) <= Fraction(tolerance)
 
 
 def calibration(reward, c):
@@ -100,9 +110,22 @@ def calibration(reward, c):
         unit = parsed
     if unit is None:
         return None, "missing"
-    if c["required_semantics_substring"] not in text.lower():
+    semantics = re.escape(c["required_semantics_substring"])
+    assertion = rf"\b{semantics}\b"
+    negated = rf"\b(?:not|non|no|never|without|isn't|isn’t)\b[\s-]+(?:\w+\s+){{0,3}}{assertion}"
+    if not re.search(assertion, text, re.IGNORECASE) or re.search(
+        negated, text, re.IGNORECASE
+    ):
         return None, "semantics"
     return unit, "explicit"
+
+
+def canonical_value(total, unit, scale):
+    # The pinned scale is 10,000. Shifting the product by four decimal
+    # places is exact provided the context holds every product digit.
+    with localcontext() as ctx:
+        ctx.prec = len(total.as_tuple().digits) + len(unit.as_tuple().digits)
+        return total * unit / scale
 
 
 def decide(scopes, p):
@@ -132,7 +155,8 @@ def decide(scopes, p):
     units = {k: calibration(v, c) for k, v in scopes.items()}
     if all(unit is not None for unit, _ in units.values()):
         values = {
-            k: t * units[k][0] / c["canonical_unit_usd"] for k, t in totals.items()
+            k: canonical_value(t, units[k][0], c["canonical_unit_usd"])
+            for k, t in totals.items()
         }
         if preference and values[pair[0]] <= values[pair[1]]:
             return "P04", {}

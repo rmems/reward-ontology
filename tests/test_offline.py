@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -106,6 +107,63 @@ class Offline(unittest.TestCase):
         reward["components"]["task_progress"] = True
         self.assertEqual(rule(), "S04")
 
+    def verdict(self, **fields):
+        reward = {"unit_usd": 10000, "units": "risk-adjusted", **fields}
+        entry = extract({"reward_components": reward}, POLICY, 1)
+        return entry["classification"]
+
+    def test_unresolved_weights(self):
+        for bad in (None, True, "bad", {}, []):
+            for weights in ({"task": 1, "safety": bad}, bad):
+                with self.subTest(weights=weights):
+                    result = self.verdict(task=2, safety=0, total=2, weights=weights)
+                    self.assertEqual(result["rule_id"], "S04")
+                    self.assertNotIn("magnitudes", result)
+        bad = {"task": 2, "total": 2, "weights": {"task": 1, "safety": None}}
+        pair = {
+            "chosen": {"reward_components": bad},
+            "rejected": {"reward_components": {"task": 1, "total": 1}},
+        }
+        self.assertEqual(extract(pair, POLICY, 1)["classification"]["rule_id"], "P03")
+
+    def test_reserved_components(self):
+        for key in ("total", "unit_usd", "rounding_decimals", "notes"):
+            result = self.verdict(
+                total=10000, weights={key: 1}, components={key: 10000}
+            )
+            self.assertEqual(result["rule_id"], "S04")
+            self.assertEqual(
+                self.verdict(total=2, components={key: 2})["rule_id"], "S04"
+            )
+
+    def test_negated_semantics(self):
+        for units in ("not risk-adjusted", "non-risk-adjusted", "risk-adjustedness"):
+            self.assertEqual(
+                self.verdict(task=1, total=1, units=units)["rule_id"], "S06"
+            )
+
+    def test_large_and_cancelling_components(self):
+        n = 10**30 + 1
+        self.assertEqual(self.verdict(task=n, total=n - 1)["rule_id"], "S03")
+        result = self.verdict(task=n, total=n * n, weights={"task": n})
+        self.assertEqual(result["magnitudes"], {"/reward_components": str(n * n)})
+        src = {"reward_components": {"a": 1e30, "c": -1e30, "b": 1, "total": 1}}
+        entry = extract(src, POLICY, 1)
+        self.assertEqual(entry["classification"]["rule_id"], "S07")
+        self.assertEqual(
+            restore(json.loads(json.dumps(entry, sort_keys=True)), POLICY, 1), src
+        )
+
+    def test_nested_annotation(self):
+        src = {"metadata": {"reward_training": {"reward": 5}}}
+        entry = extract(src, POLICY, 1)
+        self.assertEqual(entry["classification"]["rule_id"], "S02")
+        self.assertEqual(
+            entry["sidecar"]["rewards"], {"/metadata/reward_training/reward": 5}
+        )
+        self.assertIsNone(entry["record"]["metadata"]["reward_training"]["reward"])
+        self.assertEqual(restore(entry, POLICY, 1), src)
+
     @unittest.skipUnless(
         os.environ.get("FACTORY_ROOT"), "optional local Factory checkout"
     )
@@ -118,14 +176,18 @@ class Offline(unittest.TestCase):
         sys.path.insert(0, str(root))
         self.addCleanup(sys.path.pop, 0)
         from pipelines.curate_rewards import parse_finite_json_float
-        from pipelines.reward_document import curate_record
+        from pipelines.reward_document import _classify, curate_record
 
         self.assertEqual(len(data["files"]), 5)
         count = 0
         rules = set()
         for file in data["files"]:
             path = fixtures / file["file"]
-            rows = path.read_bytes().splitlines()
+            raw = path.read_bytes()
+            self.assertEqual(
+                file["sha256"], "sha256:" + hashlib.sha256(raw).hexdigest()
+            )
+            rows = raw.splitlines()
             for line, (row, entry) in enumerate(
                 zip(rows, file["records"], strict=True), 1
             ):
@@ -139,6 +201,10 @@ class Offline(unittest.TestCase):
                     source, source_path=path.name, source_line=line
                 )
                 actual = entry["classification"]
+                expected = _classify(
+                    reference["source_rewards"], reference["arithmetic"]
+                )
+                self.assertEqual(actual["rule_id"], expected[3], location)
                 rules.add(actual["rule_id"])
                 self.assertEqual(
                     {k: actual[k] for k in ("comparability", "reason_codes")},
