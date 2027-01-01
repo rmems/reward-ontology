@@ -1,0 +1,4 @@
+{"id":"ref-0001","producer_meta":{"export":"ref-2027-01","operator":"offline","flags":["keep"]},"reward_components":{"task":0.75,"total":0.75,"unit_usd":10000,"units":"risk-adjusted","provenance_tag":"ref-a"}}
+{"id":"ref-0002","producer_meta":{"export":"ref-2027-01"},"chosen":{"reward_components":{"task":2,"total":2,"unit_usd":10000,"units":"risk-adjusted"}},"rejected":{"reward_components":{"task":1,"total":1,"unit_usd":10000,"units":"risk-adjusted"}}}
+{"id":"ref-0003","chosen":{"reward_components":{"speed":3,"total":3}},"rejected":{"reward_components":{"speed":1,"total":1}}}
+{"id":"ref-0004","reward_components":{"task":3,"total":5,"unit_usd":10000,"units":"risk-adjusted"}}

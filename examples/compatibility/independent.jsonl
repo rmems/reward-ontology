@@ -1,0 +1,4 @@
+{"id":"ind-0001","producer_meta":{"export":"independent-2027-01","origin":{"vendor":"alpha","scale":"0-100"}},"reward_components":{"task":75,"total":75,"unit_usd":100,"units":"risk-adjusted","rubric":"v2"}}
+{"id":"ind-0002","chosen":{"reward_components":{"task":90,"total":90,"unit_usd":100,"units":"risk-adjusted"}},"rejected":{"reward_components":{"task":60,"total":60,"unit_usd":100,"units":"risk-adjusted"}},"producer_meta":{"export":"independent-2027-01"}}
+{"id":"ind-0003","chosen":{"reward_components":{"task":75,"total":75,"unit_usd":100,"units":"risk-adjusted"}},"rejected":{"reward_components":{"task":40,"total":40}}}
+{"id":"ind-0004","reward_components":{"task":75,"total":75,"unit_usd":100,"units":"1 reward unit = USD 50, risk-adjusted"}}
