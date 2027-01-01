@@ -4,9 +4,11 @@ import os
 import subprocess
 import sys
 import unittest
+from decimal import localcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from reward_ontology import extract, load_policy, parse, restore
+from reward_ontology import extract, load_policy, parse, report, restore
 
 EXAMPLE = Path("examples/policy.json")
 POLICY = load_policy(EXAMPLE.read_bytes())["policy"]
@@ -55,13 +57,94 @@ class Offline(unittest.TestCase):
         entry["sidecar"]["rewards"]["/a~0~1/0/reward"]["reward"] = 6
         with self.assertRaises(ValueError):
             restore(entry, POLICY, 1)
-        entry["sidecar"] = extract(src, POLICY, 2)["sidecar"]
+        entry = extract(src, POLICY, 2)
+        self.assertEqual(restore(entry, POLICY, 2), src)
         with self.assertRaises(ValueError):
             restore(entry, POLICY, 1)
         entry = extract(src, POLICY, 1)
         entry["record"]["a~/"][0]["reward"] = 7
         with self.assertRaises(ValueError):
             restore(entry, POLICY, 1)
+
+    def test_text_unit_token(self):
+        for token in ("1e4", "1.2.3", "1,00", "10k", "1_000", "1/2", "-5", "unknown"):
+            with self.subTest(token=token):
+                reward = {
+                    "task": 1,
+                    "total": 1,
+                    "units": f"1 reward unit = USD {token} (risk-adjusted)",
+                }
+                for extra in ({}, {"unit_usd": 1}):
+                    entry = extract({"reward_components": reward | extra}, POLICY, 1)
+                    self.assertNotIn("magnitudes", entry["classification"])
+        reward = {
+            "task": 1,
+            "total": 1,
+            "units": "1 reward unit = USD 10,000 (risk-adjusted)",
+        }
+        entry = extract({"reward_components": reward}, POLICY, 1)
+        self.assertEqual(
+            entry["classification"]["magnitudes"], {"/reward_components": "1"}
+        )
+
+    def test_weight_paths(self):
+        weights = {"task": 1, "task_progress": 1}
+        for keys in (weights, dict(reversed(weights.items()))):
+            result = self.verdict(
+                weights=keys, components={"task_progress": 2}, total=4
+            )
+            self.assertEqual(result["rule_id"], "S04")
+        result = self.verdict(
+            weights=weights, task=2, components={"task_progress": 2}, total=4
+        )
+        self.assertEqual(result["rule_id"], "S08")
+
+    def test_decimal_context(self):
+        src = {
+            "reward_components": {
+                "task": 2,
+                "total": 2,
+                "unit_usd": 5000,
+                "units": "risk-adjusted",
+            }
+        }
+        entry = extract(src, POLICY, 1)
+        with localcontext() as ctx:
+            ctx.Emax = 3
+            ctx.prec = 2
+            self.assertEqual(restore(entry, POLICY, 1), src)
+
+    def test_snapshot(self):
+        src = {"reward": {"value": [5]}}
+        location = {"line": 1}
+        entry = extract(src, POLICY, location)
+        src["reward"]["value"].append(6)
+        location["line"] = 2
+        restored = restore(entry, POLICY, {"line": 1})
+        self.assertEqual(restored, {"reward": {"value": [5]}})
+        restored["reward"]["value"].clear()
+        self.assertEqual(
+            restore(entry, POLICY, {"line": 1}), {"reward": {"value": [5]}}
+        )
+
+    def test_jsonl_boundaries(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sample.jsonl"
+            path.write_bytes(b'{"x":\r1}\r\n{}\n')
+            self.assertEqual(len(run_cli(EXAMPLE, path)["files"][0]["records"]), 2)
+            for bad in (b"{}\r{}", b"{}\n\n", b"\n{}"):
+                path.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    report(EXAMPLE, path)
+
+    def test_only_jsonl_files(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "archive.jsonl").mkdir()
+            with self.assertRaisesRegex(ValueError, "no JSONL files"):
+                report(EXAMPLE, root)
+            (root / "sample.jsonl").write_bytes(b"{}")
+            self.assertEqual(len(run_cli(EXAMPLE, root)["files"]), 1)
 
     def test_rejections(self):
         for bad in (b'{"x":0,"x":1}', b"NaN", b"1e500", b"0.1234567890123456789"):

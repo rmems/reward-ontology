@@ -15,7 +15,8 @@ and a nested step reward. Installing the package also provides the
 ## Input and output
 
 Pass a UTF-8 JSONL file or a directory of `*.jsonl` files (sorted, nonrecursive).
-Each line must be an object without a top-level `reward_training` field.
+Separate records with LF or CRLF. A final newline is optional. Matching
+subdirectories are ignored. Each line must be an object without a top-level `reward_training` field.
 Empty files, duplicate keys, nonfinite numbers and decimals that would lose
 numeric precision on a Python float round trip are rejected. Use in-record
 calibration only. No external unit migration is inferred.
@@ -44,6 +45,18 @@ for line, entry in enumerate(file["records"], 1):
     location = {"file": file["file"], "file_sha256": file["sha256"], "line": line}
     original = restore(entry, policy, location)
 ```
+
+## Validation beyond the pinned examples
+
+The local verifier applies stricter checks outside the 28-record reference set.
+A declared weight must be numeric and bind to a distinct component path.
+Missing, reserved or reused components leave arithmetic unresolved. Textual
+USD amounts must be complete unsigned decimal tokens with optional thousands
+grouping, such as `1 reward unit = USD 10,000 (risk-adjusted)`. Exponents
+and malformed amounts cannot establish a magnitude. The verifier also rejects
+explicitly negated risk-adjusted units and preserves invalid paired declarations
+as P07 in line with Factory. Extraction snapshots rewards and location so
+later edits to the input or restored objects cannot rewrite the sidecar.
 
 ## Optional offline parity check
 

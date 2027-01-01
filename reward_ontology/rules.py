@@ -1,7 +1,7 @@
 """Evaluate v1 rules using only evidence supplied in the source record."""
 
 import re
-from decimal import Decimal, localcontext
+from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
 from fractions import Fraction
 
 
@@ -21,23 +21,26 @@ def weighted_sum(reward, weights, a, exclude):
     containers = [reward] + [
         reward[k] for k in a["weighted_containers"] if isinstance(reward.get(k), dict)
     ]
+    used = set()
     result = Fraction()
     for key, raw in weights.items():
         weight = number(raw)
         if weight is None or key in exclude:
             return None
         aliases = a["weight_aliases"].get(key, [key])
-        value = next(
+        match = next(
             (
-                v
-                for obj in containers
+                ((index, name), v)
+                for index, obj in enumerate(containers)
                 for name in aliases
                 if name not in exclude and (v := component(obj.get(name))) is not None
             ),
             None,
         )
-        if value is None:
+        if match is None or match[0] in used:
             return None
+        path, value = match
+        used.add(path)
         result += Fraction(weight) * Fraction(value)
     return result
 
@@ -101,8 +104,22 @@ def calibration(reward, c):
     text = reward.get(c["text_unit_field"])
     if not isinstance(text, str):
         text = ""
-    if match := re.search(c["usd_unit_pattern"], text, re.IGNORECASE):
-        parsed = Decimal(match[1].replace(",", ""))
+    # The pinned regex finds a numeric prefix. Require a complete amount
+    # before using it, even if a structured unit was also supplied.
+    declaration = r"\b1(?:\.0)?(?:\s+reward\s+unit)?\s*=\s*(?:USD|\$)"
+    pattern = re.compile(c["usd_unit_pattern"], re.IGNORECASE)
+    for prefix in re.finditer(declaration, text, re.IGNORECASE):
+        match = pattern.match(text, prefix.start())
+        if match is None:
+            return None, "invalid"
+        amount = match[1]
+        if not re.fullmatch(
+            r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?", amount
+        ):
+            return None, "invalid"
+        if not re.match(r"(?:$|[\s;()])", text[match.end() :]):
+            return None, "invalid"
+        parsed = Decimal(amount.replace(",", ""))
         if parsed <= 0:
             return None, "invalid"
         if unit is not None and parsed != unit:
@@ -123,9 +140,14 @@ def calibration(reward, c):
 def canonical_value(total, unit, scale):
     # The pinned scale is 10,000. Shifting the product by four decimal
     # places is exact provided the context holds every product digit.
-    with localcontext() as ctx:
-        ctx.prec = len(total.as_tuple().digits) + len(unit.as_tuple().digits)
-        return total * unit / scale
+    ctx = Context(
+        prec=len(total.as_tuple().digits) + len(unit.as_tuple().digits),
+        Emin=MIN_EMIN,
+        Emax=MAX_EMAX,
+        clamp=0,
+        capitals=1,
+    )
+    return ctx.divide(ctx.multiply(total, unit), Decimal(scale))
 
 
 def decide(scopes, p):

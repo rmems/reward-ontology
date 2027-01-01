@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
@@ -94,11 +95,11 @@ def extract(source, policy, location):
     rewards = {}
 
     def remove(path, value):
-        rewards[path] = value
+        rewards[path] = deepcopy(value)
 
     stripped = transform(source, policy, remove)
     sidecar = {
-        "location": location,
+        "location": deepcopy(location),
         "source_sha256": digest(canonical(source)),
         "rewards": rewards,
     }
@@ -122,7 +123,7 @@ def restore(entry, policy, location):
     def replace(path, value):
         if value is not None:
             raise ValueError("modified reward placeholder")
-        return sidecar["rewards"][path]
+        return deepcopy(sidecar["rewards"][path])
 
     # Do not descend into restored rewards: their nested scopes are already intact.
     source = transform(entry["record"], policy, replace, stop=True)
@@ -135,7 +136,11 @@ def report(policy_path, input_path):
     raw = Path(policy_path).read_bytes()
     doc = load_policy(raw)
     root = Path(input_path)
-    paths = sorted(root.glob("*.jsonl")) if root.is_dir() else [root]
+    paths = (
+        sorted(p for p in root.glob("*.jsonl") if p.is_file())
+        if root.is_dir()
+        else [root]
+    )
     if not paths:
         raise ValueError("no JSONL files")
     files = []
@@ -143,7 +148,10 @@ def report(policy_path, input_path):
         data = path.read_bytes()
         file_hash = digest(data)
         entries = []
-        for line, row in enumerate(data.splitlines(), 1):
+        rows = data.split(b"\n")
+        if not rows[-1]:
+            rows.pop()
+        for line, row in enumerate(rows, 1):
             location = {"file": path.name, "file_sha256": file_hash, "line": line}
             try:
                 source = parse(row)
